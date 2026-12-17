@@ -17,44 +17,13 @@ The names in `code` are the functions in [anilist-dms.user.js](https://github.co
 The plugin has no server of its own. One chat is one AniList message post, and every message is a reply under it.
 Live chat (⚡) is a second, faster path through Firebase.
 
-```mermaid
-flowchart LR
-  subgraph YOU["Your browser"]
-    UI["Chat panel"]
-    LS[("localStorage<br/>saved messages, read marks")]
-    UI <--> LS
-  end
-  subgraph FR["Friend's browser"]
-    UI2["Chat panel"]
-    LS2[("localStorage")]
-    UI2 <--> LS2
-  end
-  AL[("AniList<br/>permanent messages")]
-  FB[("Firebase<br/>live messages, encrypted")]
-  UI <-->|"normal path:<br/>GraphQL, asks for news"| AL
-  UI <-->|"live path:<br/>pushed at once"| FB
-  AL <--> UI2
-  FB <--> UI2
-```
+<img src="images/1-big-picture.png" width="1062" alt="The big picture: both browsers, AniList and Firebase">
 
 ## 2. Sending
 
 Starts in `sendMsg`. The text box is only emptied after the server has accepted the message, so a failed send loses nothing.
 
-```mermaid
-flowchart TD
-  A["Press Send"] --> B{"Empty, or already<br/>sending?"}
-  B -->|yes| X["Do nothing"]
-  B -->|no| C{"Live chat on?<br/>liveOn"}
-  C -->|no| D["AniList: SaveActivityReply<br/>(Q_SEND)"]
-  C -->|yes| E["Encrypt the text<br/>liveSeal"]
-  E --> F["Firebase: POST<br/>liveSend"]
-  D --> G{"Accepted?"}
-  F --> G
-  G -->|no| H["Show 'Not sent'<br/>text stays in the box"]
-  G -->|yes| I["Save it in localStorage<br/>remember / liveStore"]
-  I --> J["Empty the box, draw the bubble,<br/>scroll down"]
-```
+<img src="images/2-sending.png" width="602" alt="Sending a message">
 
 ## 3. Storing
 
@@ -88,19 +57,7 @@ One message in memory looks like this (`slim`):
 
 AniList cannot push messages to a page, so the plugin asks. To stay light it first asks only for the **number of replies**, and loads messages only when that number has changed.
 
-```mermaid
-flowchart TD
-  A1["Every 45 s, all chats<br/>pollAll (one tab does it for all)"] --> B
-  A2["Every 12 s, the open chat<br/>refreshOpen (only while visible)"] --> B
-  B["Ask AniList: how many replies?"] --> C{"Number changed?"}
-  C -->|no| D["Done, nothing to load"]
-  C -->|yes| E["Load the last 2 pages (25 each)<br/>fetchLatest"]
-  E --> F["Merge with what is saved<br/>remember"]
-  F --> G{"Newer message<br/>from them?<br/>announce"}
-  G -->|yes| H["Sound + notification"]
-  G -->|no| I["Update the screen"]
-  H --> I
-```
+<img src="images/3-fetching.png" width="679" alt="Fetching new messages">
 
 Other open tabs notice the change through the browser's `storage` event and redraw.
 In chats with live chat on, the 45 s check also reads the live messages (`liveFetch`); the open chat gets them pushed (section 7).
@@ -109,22 +66,7 @@ In chats with live chat on, the 45 s check also reads the live messages (`liveFe
 
 Opening a chat shows the saved copy at once, then refreshes it.
 
-```mermaid
-flowchart TD
-  A["Open a chat<br/>openThread"] --> B["Draw the saved messages<br/>from localStorage"]
-  B --> C["Get the newest from the server<br/>refreshOpen + liveStream"]
-  C --> D["Draw it<br/>render"]
-  D --> E
-  subgraph R[" "]
-    E["Join AniList + live messages"]
-    E --> F["Leave out hidden ones<br/>(live key, live copy)"]
-    F --> G["Sort by time,<br/>add day lines"]
-    G --> H["Reuse bubbles already there,<br/>add only new or changed ones"]
-  end
-  H --> I{"You are at<br/>the bottom?"}
-  I -->|yes| J["Scroll to the newest,<br/>mark as read: markSeen"]
-  I -->|no| K["Leave your place,<br/>show the ↓ button"]
-```
+<img src="images/4-displaying.png" width="521" alt="Displaying a chat">
 
 The red number is simply: messages from them with an id above your last read one (`unreadOf`).
 
@@ -132,18 +74,7 @@ The red number is simply: messages from them with an id above your last read one
 
 Only your own messages. Starts in `startEdit` and `askDelete`.
 
-```mermaid
-flowchart TD
-  A["Edit or Delete<br/>on your message"] --> B{"Live message?"}
-  B -->|no| C["AniList<br/>edit: SaveActivityReply with the id (Q_SAVE)<br/>delete: DeleteActivityReply (Q_DEL)"]
-  B -->|yes| D{"Sent from<br/>this browser?<br/>liveMine"}
-  D -->|no| E["Not possible"]
-  D -->|yes| F["Firebase<br/>edit: PUT, keeps its time (liveEdit)<br/>delete: DELETE (liveDelete)"]
-  C --> G["Update localStorage,<br/>redraw the bubble"]
-  F --> G
-  F --> H["Friend sees it at once"]
-  C --> I["Friend sees it the next time<br/>their chat reloads"]
-```
+<img src="images/5-editing.png" width="1147" alt="Editing and deleting">
 
 Known limit: an edit does not change the number of replies, so a friend with the chat already open does not see an edited AniList message until something else makes it reload.
 
@@ -151,27 +82,7 @@ Known limit: an edit does not change the number of replies, so a friend with the
 
 The secret key is made in the browser and sent once through AniList. Firebase only ever sees encrypted text (AES-GCM) in a room whose name is a hash of the key.
 
-```mermaid
-sequenceDiagram
-  participant Y as You
-  participant A as AniList
-  participant F as Firebase
-  participant R as Friend
-  Note over Y,R: Turning it on (liveStart)
-  Y->>Y: Make a random key
-  Y->>A: Post the key in the private chat
-  R->>A: Normal check finds the key
-  Note over Y,R: Chatting (liveSend, liveStream)
-  Y->>F: Encrypted message
-  F-->>R: Pushed at once
-  R->>R: Decrypt and show
-  R->>F: Encrypted answer
-  F-->>Y: Pushed at once
-  Note over Y,R: After 5 quiet minutes (liveCopy)
-  Y->>F: Claim the copy, so only one side does it
-  Y->>A: Post all live messages as one reply
-  Y->>F: Delete the copied messages
-```
+<img src="images/6-live-chat.png" width="976" alt="Live chat step by step">
 
 Either side can make the copy; here it is you. In a public chat the key goes to the other person as one private message instead.
 
@@ -179,13 +90,7 @@ Either side can make the copy; here it is you. In a public chat the key goes to 
 
 With your own site and database it gets much simpler. Most of the plugin's tricks exist because AniList is someone else's server.
 
-```mermaid
-flowchart LR
-  A["Chat panel<br/>(browser)"] -->|"send, edit, delete"| B["Your server<br/>checks who is logged in"]
-  B <--> C[("Your database")]
-  A -->|"every few seconds:<br/>anything since my last check?"| B
-  B -->|"new and changed messages"| A
-```
+<img src="images/7-own-site.png" width="828" alt="The same on your own site">
 
 Three tables are enough to start:
 
